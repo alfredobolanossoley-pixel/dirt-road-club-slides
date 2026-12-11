@@ -1,0 +1,51 @@
+name: Render slides
+# Called by n8n (Render v2 workflow) through the GitHub API. Turns slide HTML into PNGs
+# and commits them to slides/<job>/, where Buffer and Instagram fetch them.
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Job id (letters, digits, dashes)"
+        required: true
+      payload:
+        description: "JSON: {head, bodies[]} or {pages[]}"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    container:
+      image: mcr.microsoft.com/playwright:v1.49.1-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Render
+        env:
+          JOB: ${{ inputs.job }}
+          PAYLOAD: ${{ inputs.payload }}
+        run: |
+          cd renderer && npm ci --no-audit --no-fund --silent && cd ..
+          node renderer/render.js
+      - name: Publish
+        env:
+          JOB: ${{ inputs.job }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "drc-renderer"
+          git config user.email "drc-renderer@users.noreply.github.com"
+          git add "slides/$JOB"
+          git commit -m "slides $JOB"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -q origin main && git push -q origin HEAD:main && exit 0
+            sleep $((i * 3))
+          done
+          exit 1
